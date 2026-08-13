@@ -1,8 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
+import { DateTime } from 'luxon';
+import { MemoryType, SystemMetadataKey } from 'src/enum';
 import { MemoryService } from 'src/services/memory.service';
 import { OnThisDayData } from 'src/types';
 import { AssetFactory } from 'test/factories/asset.factory';
 import { MemoryFactory } from 'test/factories/memory.factory';
+import { UserFactory } from 'test/factories/user.factory';
 import { getForMemory } from 'test/mappers';
 import { factory, newUuid, newUuids } from 'test/small.factory';
 import { newTestService, ServiceMocks } from 'test/utils';
@@ -17,6 +20,59 @@ describe(MemoryService.name, () => {
 
   it('should be defined', () => {
     expect(sut).toBeDefined();
+  });
+
+  describe('onMemoriesCreate', () => {
+    // the target is the only day of the window that has not been processed yet
+    const lastOnThisDayDate = DateTime.utc().startOf('day').plus({ days: 2 });
+    const target = lastOnThisDayDate.plus({ days: 1 });
+
+    it('should create a memory for each year with assets', async () => {
+      const [assetId] = newUuids();
+      const user = UserFactory.create();
+
+      mocks.user.getList.mockResolvedValue([user]);
+      mocks.systemMetadata.get.mockResolvedValue({ lastOnThisDayDate: lastOnThisDayDate.toISO() });
+      mocks.asset.getByDayOfYear.mockResolvedValue([
+        { year: 2024, assets: [{ id: assetId, localDateTime: target.set({ year: 2024 }).toISO() }] },
+      ]);
+      mocks.memory.getOnThisDayYears.mockResolvedValue(new Set());
+      mocks.memory.create.mockResolvedValue(getForMemory(MemoryFactory.create()));
+
+      await sut.onMemoriesCreate();
+
+      expect(mocks.memory.create).toHaveBeenCalledTimes(1);
+      expect(mocks.memory.create).toHaveBeenCalledWith(
+        expect.objectContaining({ ownerId: user.id, type: MemoryType.OnThisDay, data: { year: 2024 } }),
+        new Set([assetId]),
+      );
+      expect(mocks.systemMetadata.set).toHaveBeenCalledWith(SystemMetadataKey.MemoriesState, {
+        lastOnThisDayDate: target.toISO(),
+      });
+    });
+
+    it('should skip years that already have a memory for that day', async () => {
+      const [assetId] = newUuids();
+      const user = UserFactory.create();
+
+      mocks.user.getList.mockResolvedValue([user]);
+      mocks.systemMetadata.get.mockResolvedValue({ lastOnThisDayDate: lastOnThisDayDate.toISO() });
+      mocks.asset.getByDayOfYear.mockResolvedValue([
+        { year: 2024, assets: [{ id: assetId, localDateTime: target.set({ year: 2024 }).toISO() }] },
+        { year: 2023, assets: [{ id: assetId, localDateTime: target.set({ year: 2023 }).toISO() }] },
+      ]);
+      mocks.memory.getOnThisDayYears.mockResolvedValue(new Set([2024]));
+      mocks.memory.create.mockResolvedValue(getForMemory(MemoryFactory.create()));
+
+      await sut.onMemoriesCreate();
+
+      expect(mocks.memory.getOnThisDayYears).toHaveBeenCalledWith(user.id, target.toJSDate());
+      expect(mocks.memory.create).toHaveBeenCalledTimes(1);
+      expect(mocks.memory.create).toHaveBeenCalledWith(
+        expect.objectContaining({ ownerId: user.id, data: { year: 2023 } }),
+        new Set([assetId]),
+      );
+    });
   });
 
   describe('onMemoryCleanup', () => {

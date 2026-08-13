@@ -46,23 +46,31 @@ export class MemoryService extends BaseService {
   }
 
   private async createOnThisDayMemories(ownerId: string, target: DateTime) {
-    const showAt = target.startOf('day').toISO();
+    const startOfDay = target.startOf('day');
+    const showAt = startOfDay.toISO();
     const hideAt = target.endOf('day').toISO();
-    const memories = await this.assetRepository.getByDayOfYear([ownerId], target);
+    const [memories, existingYears] = await Promise.all([
+      this.assetRepository.getByDayOfYear([ownerId], target),
+      // a previous run could have been interrupted after creating memories, but before saving its progress
+      this.memoryRepository.getOnThisDayYears(ownerId, startOfDay.toJSDate()),
+    ]);
+
     await Promise.all(
-      memories.map(({ year, assets }) =>
-        this.memoryRepository.create(
-          {
-            ownerId,
-            type: MemoryType.OnThisDay,
-            data: { year },
-            memoryAt: target.set({ year }).toISO()!,
-            showAt,
-            hideAt,
-          },
-          new Set(assets.map(({ id }) => id)),
+      memories
+        .filter(({ year }) => !existingYears.has(year))
+        .map(({ year, assets }) =>
+          this.memoryRepository.create(
+            {
+              ownerId,
+              type: MemoryType.OnThisDay,
+              data: { year },
+              memoryAt: target.set({ year }).toISO()!,
+              showAt,
+              hideAt,
+            },
+            new Set(assets.map(({ id }) => id)),
+          ),
         ),
-      ),
     );
   }
 

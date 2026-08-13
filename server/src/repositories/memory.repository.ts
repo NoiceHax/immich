@@ -5,10 +5,10 @@ import { DateTime } from 'luxon';
 import { InjectKysely } from 'nestjs-kysely';
 import { Chunked, ChunkedSet, DummyValue, GenerateSql } from 'src/decorators';
 import { MemorySearchDto } from 'src/dtos/memory.dto';
-import { AssetOrderWithRandom, AssetVisibility } from 'src/enum';
+import { AssetOrderWithRandom, AssetVisibility, MemoryType } from 'src/enum';
 import { DB } from 'src/schema';
 import { MemoryTable } from 'src/schema/tables/memory.table';
-import { IBulkAsset } from 'src/types';
+import { IBulkAsset, OnThisDayData } from 'src/types';
 
 @Injectable()
 export class MemoryRepository implements IBulkAsset {
@@ -96,6 +96,19 @@ export class MemoryRepository implements IBulkAsset {
   @GenerateSql({ params: [DummyValue.UUID] })
   get(id: string) {
     return this.getByIdBuilder(id).executeTakeFirst();
+  }
+
+  /** the years of the `on this day` memories that were already created for a given day */
+  async getOnThisDayYears(ownerId: string, showAt: Date) {
+    const memories = await this.db
+      .selectFrom('memory')
+      .select('data')
+      .where('ownerId', '=', ownerId)
+      .where('type', '=', MemoryType.OnThisDay)
+      .where('showAt', '=', showAt)
+      .execute();
+
+    return new Set(memories.map(({ data }) => (data as OnThisDayData).year));
   }
 
   async create(memory: Insertable<MemoryTable>, assetIds: Set<string>) {
